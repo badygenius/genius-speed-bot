@@ -34,19 +34,25 @@ function loadStore() {
         };
     }
     try {
-        return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+        return {
+            users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+            wishes: Array.isArray(parsed.wishes) ? parsed.wishes : []
+        };
     } catch {
         return { users: {}, wishes: [] };
     }
 }
 
 function saveStore(data) {
-    fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2));
+    const tmpFile = `${DB_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2));
+    fs.renameSync(tmpFile, DB_FILE);
 }
 
 const store = loadStore();
 const sockets = new Map();
-const pairingLocks = new Set();
+const pairingLocks = new Map();
 const messageCache = new Map();
 const otps = new Map();
 
@@ -178,16 +184,88 @@ async function handleViewOnce(sock, cleanPhone, jid, senderJid, rawMessage, sett
     }
 }
 
+function waitForWsOpen(sock, timeoutMs = 20000) {
+    return new Promise((resolve, reject) => {
+        const ws = sock?.ws;
+        if (ws && ws.readyState === 1) {
+            return resolve();
+        }
+
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error('Socket haikufunguka kwa wakati (timeout). Jaribu tena.'));
+        }, timeoutMs);
+
+        const onOpen = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve();
+        };
+
+        const onClose = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error('Muunganisho wa WhatsApp ulifungwa kabla ya kutoa pairing code.'));
+        };
+
+        const cleanup = () => {
+            clearTimeout(timer);
+            if (ws?.off) {
+                ws.off('open', onOpen);
+                ws.off('close', onClose);
+            }
+        };
+
+        if (ws?.on) {
+            ws.on('open', onOpen);
+            ws.on('close', onClose);
+        } else {
+            // Fallback polling endapo toleo la Baileys halifichui ws.on moja kwa moja
+            const interval = setInterval(() => {
+                const currentState = sock?.ws?.readyState;
+                if (currentState === 1) {
+                    clearInterval(interval);
+                    if (!settled) {
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve();
+                    }
+                }
+            }, 250);
+            setTimeout(() => clearInterval(interval), timeoutMs);
+        }
+    });
+}
+
+function formatPairingCode(rawCode) {
+    if (!rawCode || typeof rawCode !== 'string') return null;
+    const clean = rawCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (!clean) return null;
+    return clean.match(/.{1,4}/g)?.join('-') || clean;
+}
+
 async function createSession(phone, { forPairing = false } = {}) {
     const cleanPhone = String(phone).replace(/[^0-9]/g, '');
     const sessionPath = path.join(SESSIONS_DIR, cleanPhone);
-    fs.mkdirSync(sessionPath, { recursive: true });
 
     const oldSock = sockets.get(cleanPhone);
-    if (forPairing && oldSock) {
-        try { oldSock.end(new Error('Restarting for pairing')); } catch (_) {}
+    if (oldSock) {
+        try {
+            oldSock.ev.removeAllListeners('connection.update');
+            oldSock.end(new Error('Restarting session'));
+        } catch (_) {}
         sockets.delete(cleanPhone);
     }
+
+    if (forPairing) {
+        fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+    fs.mkdirSync(sessionPath, { recursive: true });
 
     const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
     const userRecord = getUserRecord(cleanPhone);
@@ -206,22 +284,16 @@ async function createSession(phone, { forPairing = false } = {}) {
     sockets.set(cleanPhone, sock);
     sock.ev.on('creds.update', saveCreds);
 
-    let resolvePairReady;
-    const pairReadyPromise = new Promise((resolve) => {
-        resolvePairReady = resolve;
-    });
+    let pairingCompleted = false;
 
     sock.ev.on('connection.update', async (update) => {
-        const { connection, lastDisconnect, qr } = update;
-
-        if (forPairing && !state.creds.registered && (qr || connection === 'connecting')) {
-            resolvePairReady(true);
-        }
+        const { connection, lastDisconnect } = update;
 
         if (connection === 'open') {
+            pairingCompleted = true;
             userRecord.connected = true;
             saveStore(store);
-            pairingLocks.delete(cleanPhone);
+            clearPairingLock(cleanPhone);
             console.log(`[GENIUS SPEED] Connected: ${cleanPhone}`);
         } else if (connection === 'close') {
             userRecord.connected = false;
@@ -231,13 +303,19 @@ async function createSession(phone, { forPairing = false } = {}) {
             const loggedOut = statusCode === DisconnectReason.loggedOut;
 
             if (loggedOut) {
-                pairingLocks.delete(cleanPhone);
+                clearPairingLock(cleanPhone);
                 fs.rmSync(sessionPath, { recursive: true, force: true });
-                sockets.delete(cleanPhone);
+                if (sockets.get(cleanPhone) === sock) {
+                    sockets.delete(cleanPhone);
+                }
                 return;
             }
 
-            if (!pairingLocks.has(cleanPhone)) {
+            if (sockets.get(cleanPhone) === sock) {
+                sockets.delete(cleanPhone);
+            }
+
+            if (!pairingLocks.has(cleanPhone) && !forPairing) {
                 setTimeout(() => {
                     createSession(cleanPhone).catch(() => {});
                 }, 4000);
@@ -323,43 +401,78 @@ async function createSession(phone, { forPairing = false } = {}) {
     });
 
     if (forPairing) {
-        await Promise.race([
-            pairReadyPromise,
-            new Promise((r) => setTimeout(r, 4000))
-        ]);
+        if (state.creds.registered || pairingCompleted) {
+            throw new Error('Namba hii tayari imesajiliwa.');
+        }
+
+        await waitForWsOpen(sock, 20000);
+        await new Promise((r) => setTimeout(r, 1200));
+
+        if (typeof sock.requestPairingCode !== 'function') {
+            throw new Error('Toleo la Baileys halina requestPairingCode.');
+        }
+
         const rawCode = await sock.requestPairingCode(cleanPhone);
-        return rawCode?.match(/.{1,4}/g)?.join('-') || rawCode;
+        const formatted = formatPairingCode(rawCode);
+        if (!formatted) {
+            throw new Error('WhatsApp haikurudisha pairing code.');
+        }
+        return formatted;
     }
 
     return null;
 }
 
+function setPairingLock(phone, ttlMs = 75_000) {
+    clearPairingLock(phone);
+    const timer = setTimeout(() => {
+        pairingLocks.delete(phone);
+    }, ttlMs);
+    pairingLocks.set(phone, timer);
+}
+
+function clearPairingLock(phone) {
+    const timer = pairingLocks.get(phone);
+    if (timer) {
+        clearTimeout(timer);
+        pairingLocks.delete(phone);
+    }
+}
+
 app.get('/api/pair', async (req, res) => {
-    const phone = (req.query.number || '').replace(/[^0-9]/g, '');
+    const phone = String(req.query.number || '').replace(/[^0-9]/g, '');
     if (phone.length < 7 || phone.length > 15) {
         return res.status(400).json({ error: 'Weka namba ya kimataifa sahihi (mf. 2557..., 2577..., 1...)' });
     }
 
+    if (pairingLocks.has(phone)) {
+        return res.status(429).json({ error: 'Ombi la pairing linaendelea kwa namba hii. Subiri sekunde chache.' });
+    }
+
+    setPairingLock(phone);
+
     try {
-        pairingLocks.add(phone);
         const code = await createSession(phone, { forPairing: true });
         const expiresAt = Date.now() + 60_000;
         otps.set(phone, { code, expiresAt });
 
-        res.json({
+        return res.json({
             phone,
             code,
             expiresIn: 60,
             settings: getUserRecord(phone).settings
         });
     } catch (err) {
-        pairingLocks.delete(phone);
-        res.status(500).json({ error: 'Imeshindwa kutoa pairing code: ' + err.message });
+        clearPairingLock(phone);
+        console.error(`Pairing error (${phone}):`, err);
+        return res.status(500).json({
+            error: 'Imeshindwa kutoa pairing code: ' + (err?.message || 'Hitilafu isiyojulikana')
+        });
     }
 });
 
 app.get('/api/user/:phone', (req, res) => {
-    const phone = (req.params.phone || '').replace(/[^0-9]/g, '');
+    const phone = String(req.params.phone || '').replace(/[^0-9]/g, '');
     const record = getUserRecord(phone);
     const sock = sockets.get(phone);
     const connected = Boolean(sock?.user || record.connected);
@@ -367,11 +480,11 @@ app.get('/api/user/:phone', (req, res) => {
 });
 
 app.post('/api/settings', (req, res) => {
-    const phone = (req.body.phone || '').replace(/[^0-9]/g, '');
+    const phone = String(req.body?.phone || '').replace(/[^0-9]/g, '');
     if (!phone) return res.status(400).json({ error: 'Namba inahitajika' });
 
     const record = getUserRecord(phone);
-    const incoming = req.body.settings || {};
+    const incoming = req.body?.settings || {};
 
     record.settings = {
         ...record.settings,
@@ -395,9 +508,9 @@ app.post('/api/settings', (req, res) => {
 });
 
 app.post('/api/send-wish', async (req, res) => {
-    const phone = (req.body.phone || '').replace(/[^0-9]/g, '');
-    const target = (req.body.target || '').replace(/[^0-9]/g, '');
-    const message = (req.body.message || '').trim();
+    const phone = String(req.body?.phone || '').replace(/[^0-9]/g, '');
+    const target = String(req.body?.target || '').replace(/[^0-9]/g, '');
+    const message = String(req.body?.message || '').trim();
 
     if (!phone || !target || !message) {
         return res.status(400).json({ error: 'Jaza namba yako, namba ya mpokeaji, na ujumbe.' });
@@ -418,8 +531,8 @@ app.post('/api/send-wish', async (req, res) => {
 
 app.get('/api/wishes', (req, res) => res.json(store.wishes));
 app.post('/api/wishes', (req, res) => {
-    const name = (req.body.name || 'Mgeni').toString().slice(0, 40);
-    const message = (req.body.message || '').toString().slice(0, 240);
+    const name = String(req.body?.name || 'Mgeni').slice(0, 40);
+    const message = String(req.body?.message || '').slice(0, 240);
     if (!message) return res.status(400).json({ error: 'Ujumbe unahitajika' });
     store.wishes.unshift({ name, message });
     store.wishes = store.wishes.slice(0, 60);
