@@ -225,7 +225,6 @@ function waitForWsOpen(sock, timeoutMs = 20000) {
             ws.on('open', onOpen);
             ws.on('close', onClose);
         } else {
-            // Fallback polling endapo toleo la Baileys halifichui ws.on moja kwa moja
             const interval = setInterval(() => {
                 const currentState = sock?.ws?.readyState;
                 if (currentState === 1) {
@@ -245,8 +244,28 @@ function waitForWsOpen(sock, timeoutMs = 20000) {
 function formatPairingCode(rawCode) {
     if (!rawCode || typeof rawCode !== 'string') return null;
     const clean = rawCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    if (!clean) return null;
-    return clean.match(/.{1,4}/g)?.join('-') || clean;
+    if (clean.length < 8) return null;
+    const eight = clean.slice(0, 8);
+    return {
+        raw: eight,
+        formatted: `${eight.slice(0, 4)}-${eight.slice(4, 8)}`
+    };
+}
+
+function setPairingLock(phone, ttlMs = 90_000) {
+    clearPairingLock(phone);
+    const timer = setTimeout(() => {
+        pairingLocks.delete(phone);
+    }, ttlMs);
+    pairingLocks.set(phone, timer);
+}
+
+function clearPairingLock(phone) {
+    const timer = pairingLocks.get(phone);
+    if (timer) {
+        clearTimeout(timer);
+        pairingLocks.delete(phone);
+    }
 }
 
 async function createSession(phone, { forPairing = false } = {}) {
@@ -276,7 +295,7 @@ async function createSession(phone, { forPairing = false } = {}) {
         browser: Browsers.ubuntu('Chrome'),
         printQRInTerminal: false,
         syncFullHistory: false,
-        markOnlineOnConnect: true,
+        markOnlineOnConnect: !forPairing,
         connectTimeoutMs: 60_000,
         defaultQueryTimeoutMs: 60_000
     });
@@ -406,146 +425,25 @@ async function createSession(phone, { forPairing = false } = {}) {
         }
 
         await waitForWsOpen(sock, 20000);
-        await new Promise((r) => setTimeout(r, 1200));
+        await new Promise((r) => setTimeout(r, 1500));
 
         if (typeof sock.requestPairingCode !== 'function') {
             throw new Error('Toleo la Baileys halina requestPairingCode.');
         }
 
         const rawCode = await sock.requestPairingCode(cleanPhone);
-        const formatted = formatPairingCode(rawCode);
-        if (!formatted) {
-            throw new Error('WhatsApp haikurudisha pairing code.');
+        const parsed = formatPairingCode(rawCode);
+        if (!parsed) {
+            throw new Error('WhatsApp haikurudisha pairing code sahihi.');
         }
-        return formatted;
+        return parsed;
     }
 
     return null;
 }
 
-function setPairingLock(phone, ttlMs = 75_000) {
-    clearPairingLock(phone);
-    const timer = setTimeout(() => {
-        pairingLocks.delete(phone);
-    }, ttlMs);
-    pairingLocks.set(phone, timer);
-}
-
-function clearPairingLock(phone) {
-    const timer = pairingLocks.get(phone);
-    if (timer) {
-        clearTimeout(timer);
-        pairingLocks.delete(phone);
-    }
-}
-
 app.get('/api/pair', async (req, res) => {
     const phone = String(req.query.number || '').replace(/[^0-9]/g, '');
     if (phone.length < 7 || phone.length > 15) {
-        return res.status(400).json({ error: 'Weka namba ya kimataifa sahihi (mf. 2557..., 2577..., 1...)' });
-    }
-
-    if (pairingLocks.has(phone)) {
-        return res.status(429).json({ error: 'Ombi la pairing linaendelea kwa namba hii. Subiri sekunde chache.' });
-    }
-
-    setPairingLock(phone);
-
-    try {
-        const code = await createSession(phone, { forPairing: true });
-        const expiresAt = Date.now() + 60_000;
-        otps.set(phone, { code, expiresAt });
-
-        return res.json({
-            phone,
-            code,
-            expiresIn: 60,
-            settings: getUserRecord(phone).settings
-        });
-    } catch (err) {
-        clearPairingLock(phone);
-        console.error(`Pairing error (${phone}):`, err);
-        return res.status(500).json({
-            error: 'Imeshindwa kutoa pairing code: ' + (err?.message || 'Hitilafu isiyojulikana')
-        });
-    }
-});
-
-app.get('/api/user/:phone', (req, res) => {
-    const phone = String(req.params.phone || '').replace(/[^0-9]/g, '');
-    const record = getUserRecord(phone);
-    const sock = sockets.get(phone);
-    const connected = Boolean(sock?.user || record.connected);
-    res.json({ phone, connected, settings: record.settings });
-});
-
-app.post('/api/settings', (req, res) => {
-    const phone = String(req.body?.phone || '').replace(/[^0-9]/g, '');
-    if (!phone) return res.status(400).json({ error: 'Namba inahitajika' });
-
-    const record = getUserRecord(phone);
-    const incoming = req.body?.settings || {};
-
-    record.settings = {
-        ...record.settings,
-        emoji: sanitizeEmoji(incoming.emoji, record.settings.emoji),
-        randomEmoji: Boolean(incoming.randomEmoji),
-        autoViewStatus: Boolean(incoming.autoViewStatus),
-        autoLikeStatus: Boolean(incoming.autoLikeStatus),
-        antiDelete: Boolean(incoming.antiDelete),
-        viewOnceCapture: Boolean(incoming.viewOnceCapture),
-        viewOnceToSelf: Boolean(incoming.viewOnceToSelf),
-        autoReply: Boolean(incoming.autoReply),
-        autoReplyText: typeof incoming.autoReplyText === 'string'
-            ? incoming.autoReplyText.slice(0, 300)
-            : record.settings.autoReplyText,
-        newYearWishEnabled: Boolean(incoming.newYearWishEnabled)
-    };
-    record.updatedAt = Date.now();
-    saveStore(store);
-
-    res.json({ ok: true, settings: record.settings });
-});
-
-app.post('/api/send-wish', async (req, res) => {
-    const phone = String(req.body?.phone || '').replace(/[^0-9]/g, '');
-    const target = String(req.body?.target || '').replace(/[^0-9]/g, '');
-    const message = String(req.body?.message || '').trim();
-
-    if (!phone || !target || !message) {
-        return res.status(400).json({ error: 'Jaza namba yako, namba ya mpokeaji, na ujumbe.' });
-    }
-
-    const sock = sockets.get(phone);
-    if (!sock?.user) {
-        return res.status(400).json({ error: 'Bot haija-connect kwa namba hii bado.' });
-    }
-
-    try {
-        await sock.sendMessage(`${target}@s.whatsapp.net`, { text: message });
-        res.json({ ok: true });
-    } catch (err) {
-        res.status(500).json({ error: 'Imeshindwa kutuma: ' + err.message });
-    }
-});
-
-app.get('/api/wishes', (req, res) => res.json(store.wishes));
-app.post('/api/wishes', (req, res) => {
-    const name = String(req.body?.name || 'Mgeni').slice(0, 40);
-    const message = String(req.body?.message || '').slice(0, 240);
-    if (!message) return res.status(400).json({ error: 'Ujumbe unahitajika' });
-    store.wishes.unshift({ name, message });
-    store.wishes = store.wishes.slice(0, 60);
-    saveStore(store);
-    res.json({ ok: true });
-});
-
-app.listen(PORT, () => {
-    console.log(`GENIUS SPEED running on port ${PORT}`);
-    for (const dir of fs.readdirSync(SESSIONS_DIR)) {
-        const credsFile = path.join(SESSIONS_DIR, dir, 'creds.json');
-        if (fs.existsSync(credsFile)) {
-            createSession(dir).catch(() => {});
-        }
-    }
-});
+        return res.status(400).json({ error: 'Weka namba ya kimataifa sahihi (mf. 2577..., 2557...,
+        
