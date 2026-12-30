@@ -1,0 +1,14 @@
+{
+  "name": "genius-speed-bot",
+  "version": "2.1.0",
+  "description": "GENIUS SPEED WhatsApp Bot & Web Control Panel",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.16",
+    "express": "^4.21.2",
+    "pino": "^9.6.0"
+  }
+}
