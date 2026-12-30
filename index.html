@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GENIUS SPEED | WhatsApp Bot & Control Panel</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: rgba(15, 23, 42, 0.85);
+      --border: rgba(148, 163, 184, 0.18);
+      --cyan: #00f2fe;
+      --gold: #facc15;
+      --green: #22c55e;
+      --red: #ef4444;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: radial-gradient(circle at 15% 10%, #132242, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px 16px;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; }
+    .hero { text-align: center; margin-bottom: 28px; }
+    .pill {
+      display: inline-block; padding: 5px 14px; border-radius: 999px;
+      background: rgba(250, 204, 21, 0.14); color: var(--gold);
+      border: 1px solid rgba(250, 204, 21, 0.35); font-size: 12px; font-weight: 700;
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-size: clamp(2rem, 5vw, 3rem);
+      background: linear-gradient(90deg, var(--cyan), #fff, var(--gold));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .hero p { color: var(--muted); margin-top: 6px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 18px; padding: 20px; backdrop-filter: blur(12px);
+    }
+    .card h2 { font-size: 1.15rem; margin-bottom: 12px; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin: 10px 0 5px; }
+    input, textarea, select {
+      width: 100%; padding: 11px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: rgba(2, 6, 23, 0.7);
+      color: var(--text); outline: none;
+    }
+    button {
+      width: 100%; padding: 12px; border: 0; border-radius: 10px;
+      font-weight: 700; cursor: pointer; margin-top: 10px;
+    }
+    .btn-cyan { background: linear-gradient(90deg, #0284c7, var(--cyan)); color: #04101c; }
+    .btn-gold { background: linear-gradient(90deg, #eab308, var(--gold)); color: #161102; }
+    .btn-green { background: var(--green); color: #04180c; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .otp-box {
+      display: none; margin-top: 14px; padding: 14px; border-radius: 12px;
+      border: 1px dashed var(--cyan); background: rgba(2, 6, 23, 0.8); text-align: center;
+    }
+    .otp-code { font-size: 1.9rem; letter-spacing: 5px; font-weight: 800; color: var(--cyan); margin: 8px 0; }
+    .timer { color: var(--red); font-weight: 700; font-size: 0.9rem; }
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 9px 0; border-bottom: 1px solid rgba(148,163,184,0.1);
+    }
+    .toggle-row input[type="checkbox"] { width: auto; transform: scale(1.2); }
+    .emoji-presets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .emoji-presets button { width: auto; padding: 7px 12px; margin: 0; background: rgba(255,255,255,0.08); color: #fff; }
+    .full { grid-column: 1 / -1; }
+    .wishes { margin-top: 12px; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .wish { padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.04); border-left: 3px solid var(--gold); }
+    .status-msg { font-size: 0.85rem; color: var(--muted); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div class="pill">GLOBAL PAIRING • HAPPY NEW YEAR 2027</div>
+      <h1>GENIUS SPEED</h1>
+      <p>Auto-Like Kila Status • View Once Capture • Web Commands & Emoji Settings</p>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>1. Connect WhatsApp (Nchi Zote)</h2>
+        <label>Namba ya WhatsApp (mf. 2557..., 2577..., 1...)</label>
+        <input id="phone" placeholder="255712345678" />
+        <button class="btn-cyan" id="pairBtn" onclick="getOtp()">Pata Pairing OTP (60s)</button>
+        <div class="status-msg" id="connBadge">Hali: Haijaunganishwa</div>
+
+        <div class="otp-box" id="otpBox">
+          <div class="timer" id="timer">Inaisha: 01:00</div>
+          <div class="otp-code" id="otpCode">--------</div>
+          <p class="status-msg" id="adStatus">Tazama tangazo la Monetag ili kufungua kitufe cha Copy OTP.</p>
+          <button class="btn-gold" id="adBtn" onclick="openMonetag()">Tazama Tangazo (Fungua Copy)</button>
+          <button class="btn-green" id="copyBtn" style="display:none" onclick="copyOtp()">Copy OTP</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>2. Settings za Emoji & Commands</h2>
+        <label>Emoji ya ku-like kila status (kwa namba yako)</label>
+        <input id="emojiInput" value="❤️" maxlength="8" />
+        <div class="emoji-presets">
+          <button type="button" onclick="setEmoji('❤️')">❤️</button>
+          <button type="button" onclick="setEmoji('🔥')">🔥</button>
+          <button type="button" onclick="setEmoji('⚡')">⚡</button>
+          <button type="button" onclick="setEmoji('🎉')">🎉</button>
+          <button type="button" onclick="setEmoji('💯')">💯</button>
+        </div>
+
+        <div class="toggle-row"><span>Random Emoji kila status</span><input type="checkbox" id="randomEmoji" /></div>
+        <div class="toggle-row"><span>Auto View Status</span><input type="checkbox" id="autoViewStatus" checked /></div>
+        <div class="toggle-row"><span>Auto Like Kila Status</span><input type="checkbox" id="autoLikeStatus" checked /></div>
+        <div class="toggle-row"><span>View Once Capture</span><input type="checkbox" id="viewOnceCapture" checked /></div>
+        <div class="toggle-row"><span>Tuma View Once kwenye WhatsApp Yangu</span><input type="checkbox" id="viewOnceToSelf" checked /></div>
+        <div class="toggle-row"><span>Anti-Delete Messages</span><input type="checkbox" id="antiDelete" checked /></div>
+        <div class="toggle-row"><span>Auto-Reply (DM)</span><input type="checkbox" id="autoReply" /></div>
+        <div class="toggle-row"><span>New Year Auto-Wish Mode</span><input type="checkbox" id="newYearWishEnabled" checked /></div>
+
+        <label>Ujumbe wa Auto-Reply</label>
+        <input id="autoReplyText" value="Habari! Ninatumia GENIUS SPEED BOT, nitakujibu punde." />
+        <button class="btn-cyan" onclick="saveSettings()">Hifadhi Settings</button>
+        <div class="status-msg" id="saveMsg"></div>
+      </div>
+
+      <div class="card full">
+        <h2>3. Tuma Happy New Year Wish Moja kwa Moja Kupitia Bot</h2>
+        <div class="grid">
+          <input id="targetPhone" placeholder="Namba ya mpokeaji (mf. 2557...)" />
+          <input id="wishDirectMsg" placeholder="Heri ya Mwaka Mpya 2027! Mafanikio mema." />
+        </div>
+        <button class="btn-gold" onclick="sendDirectWish()">Tuma Wish Kupitia WhatsApp</button>
+        <div class="status-msg" id="sendStatus"></div>
+      </div>
+
+      <div class="card full">
+        <h2>4. Happy New Year Wish Wall</h2>
+        <div class="grid">
+          <input id="wallName" placeholder="Jina lako" />
+          <input id="wallMsg" placeholder="Andika salamu zako za Mwaka Mpya..." />
+        </div>
+        <button class="btn-cyan" onclick="postWallWish()">Chapisha kwenye Wall</button>
+        <div class="wishes" id="wishesList"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const MONETAG_URL = "https://uplcm.com/4/12485160";
+    let currentOtp = "";
+    let adCompleted = false;
+    let timerId = null;
+    let pollTimer = null;
+
+    function cleanPhone() {
+      return document.getElementById("phone").value.replace(/[^0-9]/g, "");
+    }
+
+    function setEmoji(em) {
+      document.getElementById("emojiInput").value = em;
+    }
+
+    function startConnectionPolling(phone) {
+      clearInterval(pollTimer);
+      const check = async () => {
+        try {
+          const res = await fetch(`/api/user/${encodeURIComponent(phone)}`);
+          if (!res.ok) return;
+          const data = await res.json();
+          const badge = document.getElementById("connBadge");
+          if (data.connected) {
+            badge.innerText = "Hali: Imeunganishwa WhatsApp (Emoji yako inatumika)";
+            badge.style.color = "#22c55e";
+            applySettingsToUI(data.settings);
+            clearInterval(pollTimer);
+          } else {
+            badge.innerText = "Hali: Inasubiri uweke Pairing Code kwenye WhatsApp...";
+            badge.style.color = "#facc15";
+          }
+        } catch (_) {}
+      };
+      check();
+      pollTimer = setInterval(check, 5000);
+    }
+
+    async function getOtp() {
+      const phone = cleanPhone();
+      if (phone.length < 7) return alert("Weka namba sahihi ya kimataifa.");
+
+      const btn = document.getElementById("pairBtn");
+      btn.disabled = true;
+      btn.innerText = "Inatengeneza OTP...";
+
+      try {
+        const res = await fetch(`/api/pair?number=${encodeURIComponent(phone)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Imeshindwa");
+
+        currentOtp = data.code;
+        adCompleted = false;
+        document.getElementById("otpBox").style.display = "block";
+        document.getElementById("otpCode").innerText = currentOtp;
+        document.getElementById("adBtn").style.display = "block";
+        document.getElementById("copyBtn").style.display = "none";
+        document.getElementById("adStatus").innerText = "Bofya kitufe cha tangazo la Monetag ili kufungua Copy OTP.";
+
+        if (data.settings) applySettingsToUI(data.settings);
+        startTimer(data.expiresIn || 60);
+        startConnectionPolling(phone);
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "Pata Pairing OTP (60s)";
+      }
+    }
+
+    function startTimer(sec) {
+      clearInterval(timerId);
+      let left = sec;
+      const el = document.getElementById("timer");
+      const render = () => {
+        const m = String(Math.floor(left / 60)).padStart(2, "0");
+        const s = String(left % 60).padStart(2, "0");
+        el.innerText = `Inaisha: ${m}:${s}`;
+      };
+      render();
+      timerId = setInterval(() => {
+        left--;
+        render();
+        if (left <= 0) {
+          clearInterval(timerId);
+          currentOtp = "";
+          adCompleted = false;
+          document.getElementById("otpCode").innerText = "EXPIRED";
+          document.getElementById("adBtn").style.display = "none";
+          document.getElementById("copyBtn").style.display = "none";
+          document.getElementById("adStatus").innerText = "OTP imeisha muda (sekunde 60). Omba mpya.";
+        }
+      }, 1000);
+    }
+
+    function openMonetag() {
+      window.open(MONETAG_URL, "_blank", "noopener,noreferrer");
+      const adBtn = document.getElementById("adBtn");
+      adBtn.disabled = true;
+      let wait = 6;
+      const intv = setInterval(() => {
+        adBtn.innerText = `Inathibitisha tangazo... (${wait}s)`;
+        wait--;
+        if (wait < 0) {
+          clearInterval(intv);
+          adCompleted = true;
+          adBtn.style.display = "none";
+          adBtn.disabled = false;
+          adBtn.innerText = "Tazama Tangazo (Fungua Copy)";
+          document.getElementById("copyBtn").style.display = "block";
+          document.getElementById("adStatus").innerText = "Tangazo limekamilika. Unaweza ku-copy OTP sasa.";
+        }
+      }, 1000);
+    }
+
+    async function copyOtp() {
+      if (!adCompleted || !currentOtp) return alert("Tazama tangazo kwanza au omba OTP mpya.");
+      await navigator.clipboard.writeText(currentOtp);
+      const btn = document.getElementById("copyBtn");
+      btn.innerText = "Imekopiwa!";
+      setTimeout(() => (btn.innerText = "Copy OTP"), 2000);
+    }
+
+    function applySettingsToUI(s) {
+      document.getElementById("emojiInput").value = s.emoji || "❤️";
+      document.getElementById("randomEmoji").checked = Boolean(s.randomEmoji);
+      document.getElementById("autoViewStatus").checked = Boolean(s.autoViewStatus);
+      document.getElementById("autoLikeStatus").checked = Boolean(s.autoLikeStatus);
+      document.getElementById("viewOnceCapture").checked = Boolean(s.viewOnceCapture);
+      document.getElementById("viewOnceToSelf").checked = Boolean(s.viewOnceToSelf);
+      document.getElementById("antiDelete").checked = Boolean(s.antiDelete);
+      document.getElementById("autoReply").checked = Boolean(s.autoReply);
+      document.getElementById("newYearWishEnabled").checked = Boolean(s.newYearWishEnabled);
+      document.getElementById("autoReplyText").value = s.autoReplyText || "";
+    }
+
+    async function saveSettings() {
+      const phone = cleanPhone();
+      if (!phone) return alert("Weka namba yako ya WhatsApp kwanza.");
+
+      const settings = {
+        emoji: document.getElementById("emojiInput").value,
+        randomEmoji: document.getElementById("randomEmoji").checked,
+        autoViewStatus: document.getElementById("autoViewStatus").checked,
+        autoLikeStatus: document.getElementById("autoLikeStatus").checked,
+        viewOnceCapture: document.getElementById("viewOnceCapture").checked,
+        viewOnceToSelf: document.getElementById("viewOnceToSelf").checked,
+        antiDelete: document.getElementById("antiDelete").checked,
+        autoReply: document.getElementById("autoReply").checked,
+        newYearWishEnabled: document.getElementById("newYearWishEnabled").checked,
+        autoReplyText: document.getElementById("autoReplyText").value
+      };
+
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone, settings })
+      });
+      const data = await res.json();
+      document.getElementById("saveMsg").innerText = res.ok
+        ? `Settings zimehifadhiwa! Emoji ya sasa: ${data.settings.emoji}`
+        : (data.error || "Imeshindwa kuhifadhi.");
+    }
+
+    async function sendDirectWish() {
+      const phone = cleanPhone();
+      const target = document.getElementById("targetPhone").value.replace(/[^0-9]/g, "");
+      const message = document.getElementById("wishDirectMsg").value.trim();
+
+      const res = await fetch("/api/send-wish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone, target, message })
+      });
+      const data = await res.json();
+      document.getElementById("sendStatus").innerText = res.ok ? "Ujumbe umetumwa!" : (data.error || "Imeshindwa kutuma.");
+    }
+
+    async function loadWishes() {
+      const res = await fetch("/api/wishes");
+      const list = await res.json();
+      const box = document.getElementById("wishesList");
+      box.innerHTML = list.map(w => `<div class="wish"><strong>${esc(w.name)}</strong><div>${esc(w.message)}</div></div>`).join("");
+    }
+
+    async function postWallWish() {
+      const name = document.getElementById("wallName").value.trim() || "Mgeni";
+      const message = document.getElementById("wallMsg").value.trim();
+      if (!message) return;
+      await fetch("/api/wishes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, message })
+      });
+      document.getElementById("wallMsg").value = "";
+      loadWishes();
+    }
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    document.getElementById("phone").addEventListener("blur", () => {
+      const phone = cleanPhone();
+      if (phone.length >= 7) startConnectionPolling(phone);
+    });
+
+    loadWishes();
+  </script>
+</body>
+</html>
